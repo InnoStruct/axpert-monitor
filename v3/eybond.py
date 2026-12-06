@@ -109,14 +109,23 @@ def derive(d, rated_w=10000):
     bat_v = d.get("bat_v") or 0
     grid_chg_w = round((d.get("grid_chg_a") or 0) * bat_v)
     on_grid = (d.get("grid_v") or 0) > 100
-    # Battery: what PV (and grid charger) put in minus what the load takes when off-grid.
+    soc = d.get("bat_soc") or 0
+    full = soc >= 99
+    # The block has no battery current, so on grid these are estimates:
+    #   battery not full -> PV (+ grid charger) goes into the battery, grid carries the home
+    #   battery full     -> PV can't go into the battery, so it helps carry the home
     if on_grid:
-        bat_w = pv_w + grid_chg_w          # load is fed by grid (bypass)
-        grid_w = load_w + grid_chg_w
+        pv_to_bat = 0 if full else pv_w
+        bat_w = pv_to_bat + grid_chg_w
+        grid_w = max(0, load_w + grid_chg_w - (pv_w - pv_to_bat))
+        d["estimated"] = ["bat_w", "grid_w"]
     else:
         bat_w = pv_w - load_w
+        if full and bat_w > 0:             # full battery: charger throttles PV to the load
+            bat_w = 0
         grid_w = 0
-    d.update(pv_w=pv_w, load_w=load_w, grid_w=grid_w, bat_w=bat_w,
+        d["estimated"] = ["bat_w"]
+    d.update(pv_w=pv_w, load_w=load_w, grid_w=grid_w, bat_w=bat_w, full=full,
              mode="Line mode" if on_grid else "Inverter mode",
              bat_state="charging" if bat_w > 30 else "discharging" if bat_w < -30 else "idle")
     return d
