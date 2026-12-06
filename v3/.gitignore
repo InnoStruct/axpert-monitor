@@ -1,0 +1,5 @@
+config.json
+*.db
+*.log
+*.pid
+__pycache__/

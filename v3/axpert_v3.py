@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Axpert Monitor v3 — hybrid live source.
+
+Priority:
+  1. direct  : WiFi Plug Pro logger on the LAN (every few seconds)
+  2. smartess: SmartESS cloud (android.shinemonitor.com) when direct is stale
+  3. dess    : DESS Monitor cloud when SmartESS also fails
+
+Run:  python axpert_v3.py            (reads config.json next to this file)
+Open: http://127.0.0.1:8002/
+"""
+import json
+import logging
+import os
+import signal
+import sys
+import threading
+import time
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import cloud  # noqa: E402
+import eybond  # noqa: E402
+from collector import LoggerLink  # noqa: E402
+from store import Store  # noqa: E402
+
+log = logging.getLogger("axpert")
+
+DEFAULT_CFG = {
+    "http_port": 8002,
+    "logger_ip": "192.168.18.3",
+    "rated_w": 10000,
+    "poll_seconds": 5,
+    "store_seconds": 30,
+    "stale_seconds": 20,
+    "cloud_poll_seconds": 60,
+    "backfill_days": 3,
+    "proxy_cloud": True,
+    "cloud_host": "ess.eybond.com",
+    "cloud_port": 502,
+    "db": "axpert_v3.db",
+    "device": {"pn": "Q0028199477428", "sn": "Q0028199477428099E01", "devcode": 2462, "devaddr": 1},
+    "smartess": {"enabled": True, "host": "http://android.shinemonitor.com/public/", "usr": "", "pwd": ""},
+    "dess": {"enabled": True, "host": "https://web.dessmonitor.com/public/", "usr": "", "pwd": "",
+             "headers": {"Origin": "https://www.dessmonitor.com", "Referer": "https://www.dessmonitor.com/"},
+             "client": "web", "app_id": "com.demo.test", "app_version": "1.0.0"},
+}
+
+
+def load_cfg():
+    cfg = json.loads(json.dumps(DEFAULT_CFG))
+    path = os.path.join(HERE, "config.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            user = json.load(f)
+        for k, v in user.items():
+            if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                cfg[k].update(v)
+            else:
+                cfg[k] = v
+    return cfg
+
+
+class Hub:
+    """Holds the current snapshot and decides which source is live."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.store = Store(os.path.join(HERE, cfg["db"]))
+        self.lock = threading.Lock()
+        self.snapshot = None
+        self.last_store = {}
+        self.history_status = {}
+        self.sources = {"direct": {"ok": None, "last": 0, "error": None},
+                        "smartess": {"ok": None, "last": 0, "error": None},
+                        "dess": {"ok": None, "last": 0, "error": None}}
+        self.link = LoggerLink(cfg, lambda d: self.ingest(d, "direct"))
+        self.clouds = []
+        for name in ("smartess", "dess"):
+            c = cfg[name]
+            if c.get("enabled") and c.get("usr") and c.get("pwd"):
+                self.clouds.append(cloud.ShineClient(
+                    name, c["host"], c["usr"], c["pwd"], cfg["device"], headers=c.get("headers"),
+                    app_id=c.get("app_id", "wifiapp.volfw.smartess"),
+                    app_version=c.get("app_version", "3.32.0.0"), client=c.get("client", "android")))
+            else:
+                self.sources[name]["error"] = "disabled or no credentials"
+
+    def ingest(self, d, source):
+        now = time.time()
+        d["ts"] = now
+        with self.lock:
+            self.snapshot = {"source": source, "data": d, "ts": now}
+            self.sources[source].update(ok=True, last=now, error=None)
+        if now - self.last_store.get(source, 0) >= self.cfg["store_seconds"] or source != "direct":
+            self.store.add(d, source)
+            self.last_store[source] = now
+
+    def direct_fresh(self):
+        return time.time() - self.sources["direct"]["last"] < self.cfg["stale_seconds"]
+
+    def cloud_loop(self):
+        while True:
+            if not self.direct_fresh():
+                for c in self.clouds:
+                    try:
+                        d = c.last_data()
+                        if d.get("bat_v") is None:
+                            raise cloud.CloudError(f"{c.name}: no usable fields")
+                        eybond.derive(d, self.cfg["rated_w"])
+                        if not self.direct_fresh():
+                            self.ingest(d, c.name)
+                        break
+                    except Exception as e:  # network, auth, parse
+                        self.sources[c.name].update(ok=False, error=str(e)[:200])
+                        log.warning("%s failed: %s", c.name, e)
+                time.sleep(self.cfg["cloud_poll_seconds"])
+            else:
+                time.sleep(5)
+
+    # -- history ----------------------------------------------------------------
+    def backfill_day(self, date):
+        """Fill gaps in one day from the cloud. Only readings with no local sample within 4 min are added."""
+        if not self.clouds:
+            return 0, "no cloud credentials"
+        start = datetime.strptime(date, "%Y-%m-%d")
+        t0 = int(start.timestamp())
+        have = self.store.timestamps(t0, t0 + 86400)
+        last_err = None
+        for c in self.clouds:
+            try:
+                rows = c.day_rows(date)
+            except Exception as e:
+                last_err = f"{c.name}: {e}"
+                continue
+            new, j = [], 0
+            for r in sorted(rows, key=lambda x: x["ts"]):
+                while j < len(have) and have[j] < r["ts"] - 240:
+                    j += 1
+                if j < len(have) and abs(have[j] - r["ts"]) <= 240:
+                    continue
+                new.append(eybond.derive(r, self.cfg["rated_w"]))
+            n = self.store.add_many(new, f"{c.name}-history") if new else 0
+            return n, f"{c.name}: {len(rows)} cloud readings, {n} added"
+        return 0, last_err
+
+    def gap_loop(self):
+        time.sleep(60)
+        while True:
+            for back in range(int(self.cfg.get("backfill_days", 3))):
+                day = datetime.fromtimestamp(time.time() - back * 86400).strftime("%Y-%m-%d")
+                n, msg = self.backfill_day(day)
+                self.history_status = {"last_run": time.time(), "day": day, "result": msg}
+                log.info("history %s: %s", day, msg)
+            time.sleep(6 * 3600)
+
+    def live(self):
+        with self.lock:
+            snap = dict(self.snapshot) if self.snapshot else None
+        if snap:
+            snap["age_s"] = round(time.time() - snap["ts"], 1)
+            snap["data"] = {k: v for k, v in snap["data"].items() if k != "raw"}
+        return {"snapshot": snap, "sources": self.sources, "link": self.link.status(),
+                "rated_w": self.cfg["rated_w"], "history": self.history_status, "server_time": time.time()}
+
+
+def make_handler(hub):
+    dash_path = os.path.join(HERE, "dashboard.html")
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body, ctype="application/json"):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            try:
+                if u.path in ("/", "/index.html", "/dashboard.html"):
+                    with open(dash_path, "rb") as f:
+                        return self._send(200, f.read(), "text/html; charset=utf-8")
+                if u.path == "/sw.js" or u.path.startswith("/app/"):
+                    name = os.path.basename(u.path)
+                    fp = os.path.join(HERE, "app", name)
+                    if os.path.isfile(fp):
+                        ctype = {"png": "image/png", "js": "text/javascript",
+                                 "webmanifest": "application/manifest+json"}.get(name.rsplit(".", 1)[-1], "application/octet-stream")
+                        with open(fp, "rb") as f:
+                            return self._send(200, f.read(), ctype)
+                if u.path == "/api/live":
+                    return self._send(200, hub.live())
+                if u.path == "/api/recent":
+                    return self._send(200, hub.store.recent(int(q.get("s", 900))))
+                if u.path == "/api/day":
+                    return self._send(200, hub.store.day(q.get("date") or datetime.now().strftime("%Y-%m-%d"),
+                                                         int(q.get("bucket", 300))))
+                if u.path == "/api/month":
+                    return self._send(200, hub.store.month(q.get("ym") or datetime.now().strftime("%Y-%m")))
+                return self._send(404, {"error": "not found"})
+            except Exception as e:
+                log.exception("request failed")
+                return self._send(500, {"error": str(e)})
+
+    return H
+
+
+def import_range(cfg, first, last):
+    """python axpert_v3.py --import 2026-11-01 2026-12-05  (fills gaps only, safe to repeat)"""
+    hub = Hub(cfg)
+    d = datetime.strptime(first, "%Y-%m-%d")
+    end = datetime.strptime(last, "%Y-%m-%d")
+    total = 0
+    while d <= end:
+        n, msg = hub.backfill_day(d.strftime("%Y-%m-%d"))
+        total += n
+        print(d.strftime("%Y-%m-%d"), msg)
+        d += timedelta(days=1)
+    print(f"Klaar: {total} metings bygevoeg.")
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s", datefmt="%H:%M:%S")
+    cfg = load_cfg()
+    if len(sys.argv) >= 2 and sys.argv[1] == "--import":
+        first = sys.argv[2] if len(sys.argv) > 2 else (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
+        last = sys.argv[3] if len(sys.argv) > 3 else datetime.now().strftime("%Y-%m-%d")
+        return import_range(cfg, first, last)
+    hub = Hub(cfg)
+    hub.link.start()
+    threading.Thread(target=hub.cloud_loop, name="cloud", daemon=True).start()
+    threading.Thread(target=hub.gap_loop, name="history", daemon=True).start()
+    srv = ThreadingHTTPServer(("0.0.0.0", cfg["http_port"]), make_handler(hub))
+
+    def shutdown(*_):
+        log.info("stopping: pointing logger back to the cloud")
+        hub.link.stop()
+        hub.link.release()
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGINT, shutdown)
+    signal.signal(signal.SIGTERM, shutdown)
+    log.info("dashboard: http://127.0.0.1:%s/", cfg["http_port"])
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,19 @@
+{
+  "http_port": 8002,
+  "logger_ip": "192.168.18.3",
+  "rated_w": 10000,
+  "poll_seconds": 5,
+  "store_seconds": 30,
+  "proxy_cloud": true,
+
+  "smartess": {
+    "enabled": true,
+    "usr": "jou-smartess-gebruikersnaam",
+    "pwd": "jou-smartess-wagwoord"
+  },
+  "dess": {
+    "enabled": true,
+    "usr": "jou-dess-gebruikersnaam",
+    "pwd": "jou-dess-wagwoord"
+  }
+}
