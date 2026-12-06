@@ -88,7 +88,7 @@ button { font: inherit; color: inherit; }
 .runway .why { color: var(--ink-2); font-size: 15px; margin-top: 4px; }
 .gauge { grid-column: 1 / -1; height: 10px; border-radius: 6px; background: var(--line); position: relative; overflow: hidden; margin-top: 14px; }
 .gauge span { position: absolute; inset: 0 auto 0 0; background: var(--battery); border-radius: 6px; transition: width .8s ease; }
-.gauge em { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--bg); left: 10%; }
+.gauge em { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--bg); left: 25%; }
 .gauge-legend { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--ink-3); font-size: 13px; }
 
 /* power ledger */
@@ -178,8 +178,8 @@ footer { margin-top: 34px; color: var(--ink-3); font-size: 13px; }
           <div class="what" id="runWhat">Waiting for data</div>
           <div class="why" id="runWhy">The first reading usually arrives within 15 seconds.</div>
         </div>
-        <div class="gauge" role="img" id="gaugeLabel" aria-label="Battery level"><span id="gauge" style="width:0"></span><em title="10% reserve"></em></div>
-        <div class="gauge-legend"><span>Reserve 10%</span><span id="batCap"></span><span>Full</span></div>
+        <div class="gauge" role="img" id="gaugeLabel" aria-label="Battery level"><span id="gauge" style="width:0"></span><em title="Reserve: where the inverter switches to grid"></em></div>
+        <div class="gauge-legend"><span id="reserveLbl">Reserve 25%</span><span id="batCap"></span><span>Full</span></div>
       </section>
 
       <section class="sec" aria-labelledby="h-now">
@@ -252,8 +252,8 @@ footer { margin-top: 34px; color: var(--ink-3); font-size: 13px; }
 
 <script>
 const API = "";
-const BAT_KWH = 9.6;          // 2 x NEnergy 4.8 kWh
-const RESERVE = 10;           // % kept back
+let BAT_KWH = 9.6;            // from config.json (battery_kwh)
+let RESERVE = 25;             // from config.json (battery_reserve_pct): where the inverter switches to grid
 const BAR_MAX_W = 4000;       // PV array size, scale for the ledger bars
 const $ = id => document.getElementById(id);
 const fmt = (v, d = 0) => (v == null || isNaN(v)) ? "–" : Number(v).toLocaleString("en-ZA", { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -292,6 +292,10 @@ function renderLive(j) {
   renderSources(j);
   if (!snap) return;
   const d = snap.data;
+  if (j.battery_kwh) BAT_KWH = j.battery_kwh;
+  if (j.reserve_pct != null) RESERVE = j.reserve_pct;
+  $("reserveLbl").textContent = `Reserve ${RESERVE}%`;
+  document.querySelector(".gauge em").style.left = RESERVE + "%";
   $("updated").textContent = ago(snap.age_s);
 
   // hero

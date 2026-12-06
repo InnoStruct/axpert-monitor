@@ -35,6 +35,8 @@ DEFAULT_CFG = {
     "logger_ip": "192.168.18.3",
     "rated_w": 10000,
     "max_ac_charge_a": 15,
+    "battery_kwh": 9.6,
+    "battery_reserve_pct": 25,
     "poll_seconds": 5,
     "store_seconds": 30,
     "stale_seconds": 20,
@@ -166,7 +168,8 @@ class Hub:
             snap["age_s"] = round(time.time() - snap["ts"], 1)
             snap["data"] = {k: v for k, v in snap["data"].items() if k != "raw"}
         return {"snapshot": snap, "sources": self.sources, "link": self.link.status(),
-                "rated_w": self.cfg["rated_w"], "history": self.history_status, "server_time": time.time()}
+                "rated_w": self.cfg["rated_w"], "battery_kwh": self.cfg["battery_kwh"],
+                "reserve_pct": self.cfg["battery_reserve_pct"], "history": self.history_status, "server_time": time.time()}
 
 
 def make_handler(hub):
