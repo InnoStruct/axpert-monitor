@@ -34,6 +34,7 @@ DEFAULT_CFG = {
     "http_port": 8002,
     "logger_ip": "192.168.18.3",
     "rated_w": 10000,
+    "max_ac_charge_a": 15,
     "poll_seconds": 5,
     "store_seconds": 30,
     "stale_seconds": 20,
@@ -219,6 +220,7 @@ def make_handler(hub):
 
 def import_range(cfg, first, last):
     """python axpert_v3.py --import 2026-11-01 2026-12-05  (fills gaps only, safe to repeat)"""
+    eybond.MAX_AC_CHARGE_A = cfg["max_ac_charge_a"]
     hub = Hub(cfg)
     d = datetime.strptime(first, "%Y-%m-%d")
     end = datetime.strptime(last, "%Y-%m-%d")
@@ -238,6 +240,7 @@ def main():
         first = sys.argv[2] if len(sys.argv) > 2 else (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
         last = sys.argv[3] if len(sys.argv) > 3 else datetime.now().strftime("%Y-%m-%d")
         return import_range(cfg, first, last)
+    eybond.MAX_AC_CHARGE_A = cfg["max_ac_charge_a"]
     hub = Hub(cfg)
     hub.link.start()
     threading.Thread(target=hub.cloud_loop, name="cloud", daemon=True).start()

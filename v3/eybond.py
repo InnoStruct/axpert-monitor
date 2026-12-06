@@ -85,7 +85,7 @@ def decode_hb(p, rated_w=10000):
         "out_hz": _u16(p, 23) / 10,
         "bat_v": _u16(p, 25) / 10,
         "bat_soc": p[27],
-        "grid_chg_a": p[28],
+        "grid_chg_pct": p[28],        # % of max AC charge current (SmartESS shows "%")
         "load_pct": p[29],
         "inv_temp": p[30],
         "status_code": p[31],
@@ -107,6 +107,11 @@ def decode_hb(p, rated_w=10000):
 # so new codes show up instead of being guessed.
 MODE_CODES = {6: "Inverter mode"}   # 5-6 Dec 2026: battery/solar carrying the load, grid present but unused
 
+# Real-world AC charge limit at "100 %" (v2: ~3300 W / 222 V measured on the grid breaker).
+MAX_AC_CHARGE_A = 15
+
+_last_load = 0  # last non-zero load; the inverter reports Load 0 % while in bypass
+
 
 def mode_info(d):
     """-> (mode text, grid_in_use: True/False/None if unknown)"""
@@ -118,41 +123,59 @@ def mode_info(d):
     t = text.lower()
     if "inverter" in t or "battery" in t:
         return text, False
-    if "line" in t or "bypass" in t or "utility" in t or "grid" in t:
+    if any(k in t for k in ("line", "mains", "bypass", "utility", "grid")):
         return text, True
     return text, None
 
 
 def derive(d, rated_w=10000):
-    """Add computed power figures. Works for any source that fills the base fields."""
+    """Add computed power figures (same rules as the v2 dashboard). Works for any source.
+
+    PV W     = PV volts x controller amps
+    Load W   = load % x rated power
+    Charge W = inverter charging % x MAX_AC_CHARGE_A x grid volts
+    Grid W   = no grid voltage (load-shedding) -> 0
+               Line/Mains mode                 -> load + charge
+               bypass (Load 0 %, grid present) -> last known load + charge
+               Inverter mode                   -> charge only
+    """
+    global _last_load
     pv_w = round((d.get("pv_v") or 0) * (d.get("pv_a") or 0))
     load_w = round((d.get("load_pct") or 0) * rated_w / 100) if d.get("load_w") is None else d["load_w"]
-    bat_v = d.get("bat_v") or 0
-    grid_chg_w = round((d.get("grid_chg_a") or 0) * bat_v)
-    grid_available = (d.get("grid_v") or 0) > 100
-    mode, grid_in_use = mode_info(d)
-    if grid_in_use is None:                # unseen mode code: grid draw unknown, assume the safer reading
-        grid_in_use = False
+    grid_v = d.get("grid_v") or 0
+    out_v = d.get("out_v") or 0
+    grid_available = grid_v >= 100
+    charge_w = round((d.get("grid_chg_pct") or 0) / 100 * MAX_AC_CHARGE_A * grid_v) if grid_available else 0
+    mode, in_use = mode_info(d)
+    if in_use is None:
         d["mode_uncertain"] = True
+    estimated = ["bat_w"]
+    bypass = False
+    if not grid_available:
+        grid_w = 0
+    elif in_use:
+        grid_w = load_w + charge_w
+        bypass = True
+    elif load_w == 0 and in_use is not False and (out_v < 100 or "standby" in mode.lower() or in_use is None):
+        load_w = _last_load                # inverter can't see the load in bypass
+        grid_w = load_w + charge_w
+        bypass = True
+        estimated.append("load_w")
+    else:
+        grid_w = charge_w
+    if grid_w:
+        estimated.append("grid_w")
+    if d.get("load_w") is None and (d.get("load_pct") or 0) > 0:
+        _last_load = load_w
     soc = d.get("bat_soc") or 0
     full = soc >= 99
-    # The block has no battery current, so these are estimates.
-    # Grid present is NOT grid in use: the inverter decides (solar > battery > grid). Only the
-    # inverter's own mode says whether the grid carries the home.
-    # Line mode: the grid carries the home (bypass) and PV (+ grid charger) charges the battery.
-    # The inverter's SOC reads 100 % well before charging stops, so "full" does not stop charging.
-    on_grid = grid_in_use
-    if on_grid:
-        bat_w = pv_w + grid_chg_w
-        grid_w = load_w + grid_chg_w
-        d["estimated"] = ["bat_w", "grid_w"]
+    if bypass:                             # grid carries the home; PV and charger feed the battery
+        bat_w = pv_w + charge_w
     else:
-        bat_w = pv_w - load_w + grid_chg_w
-        if full and bat_w > 0 and not grid_chg_w:   # full battery: charger throttles PV to the load
+        bat_w = pv_w - load_w + charge_w
+        if full and bat_w > 0 and not charge_w:   # full battery: charger throttles PV to the load
             bat_w = 0
-        grid_w = grid_chg_w                         # only the grid charger, if it runs
-        d["estimated"] = ["bat_w"] + (["grid_w"] if grid_chg_w else [])
-    d.update(pv_w=pv_w, load_w=load_w, grid_w=grid_w, bat_w=bat_w, full=full,
-             mode=mode, grid_available=grid_available, grid_in_use=on_grid,
+    d.update(pv_w=pv_w, load_w=load_w, grid_w=grid_w, bat_w=bat_w, charge_w=charge_w, full=full,
+             mode=mode, grid_available=grid_available, grid_in_use=bypass, estimated=estimated,
              bat_state="charging" if bat_w > 30 else "discharging" if bat_w < -30 else "idle")
     return d

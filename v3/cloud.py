@@ -106,7 +106,7 @@ FIELD_MAP = [
     ("out_hz", ["output frequency", "ac output frequency"]),
     ("bat_v", ["battery voltage"]),
     ("bat_soc", ["battery capacity", "soc"]),
-    ("grid_chg_a", ["inverter charging current"]),
+    ("grid_chg_pct", ["inverter charging current"]),
     ("load_pct", ["load percentage", "output load percent"]),
     ("inv_temp", ["machine temperature", "inverter temperature"]),
     ("pv_v", ["pv voltage", "pv input voltage"]),
