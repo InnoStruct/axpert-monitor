@@ -307,17 +307,17 @@ function renderLive(j) {
     $("runWhy").textContent = `at the current draw of ${fmt(d.bat_w * -1)} W, down to the ${RESERVE}% reserve`;
   } else if (soc >= 99 && d.bat_state === "charging") {
     $("runWhat").textContent = "Full, topping up";
-    $("runWhy").textContent = `${fmt(d.bat_v, 1)} V, charging at about ${fmt(d.bat_w)} W`;
+    $("runWhy").textContent = `charging at about ${fmt(d.bat_w)} W, battery at ${fmt(d.bat_v, 1)} V`;
   } else if (soc >= 99) {
     $("runWhat").textContent = "Full";
-    $("runWhy").textContent = `${fmt(d.bat_v, 1)} V, solar is carrying the home`;
+    $("runWhy").textContent = d.pv_w > 0 ? `solar is carrying the home's ${fmt(d.load_w)} W, battery at ${fmt(d.bat_v, 1)} V` : `battery at ${fmt(d.bat_v, 1)} V`;
   } else if (d.bat_state === "charging") {
     const t = hm(((100 - soc) / 100 * BAT_KWH) / kw);
     $("runWhat").textContent = t ? `Full in about ${t}` : "Charging";
     $("runWhy").textContent = `charging at about ${fmt(d.bat_w)} W`;
   } else {
     $("runWhat").textContent = "Holding steady";
-    $("runWhy").textContent = `${fmt(d.bat_v, 1)} V, no meaningful charge or discharge`;
+    $("runWhy").textContent = `no meaningful charge or discharge, battery at ${fmt(d.bat_v, 1)} V`;
   }
 
   // ledger
