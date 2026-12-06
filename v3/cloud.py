@@ -134,6 +134,7 @@ def parse_day_page(dat):
                 col[key] = titles.index(n)
                 break
     t_idx = next((i for i, t in enumerate(titles) if "time" in t or "date" in t), 1)
+    m_idx = next((i for i, t in enumerate(titles) if t in ("system operating status", "operating mode", "work mode")), None)
     out = []
     for r in (dat or {}).get("row", []):
         f = r.get("field") or []
@@ -145,6 +146,8 @@ def parse_day_page(dat):
         for key, i in col.items():
             if i < len(f) and _num(f[i]) is not None:
                 item[key] = _num(f[i])
+        if m_idx is not None and m_idx < len(f) and f[m_idx]:
+            item["mode_text"] = str(f[m_idx])
         if item.get("bat_v") is not None:
             out.append(item)
     return out
@@ -163,4 +166,8 @@ def parse_last_data(dat):
             if n in by_name and _num(by_name[n]) is not None:
                 out[key] = _num(by_name[n])
                 break
+    for n in ("system operating status", "operating mode", "work mode"):
+        if by_name.get(n):
+            out["mode_text"] = str(by_name[n])  # e.g. "Inverter mode" / "Line mode"
+            break
     return out

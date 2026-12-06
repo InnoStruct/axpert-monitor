@@ -326,8 +326,11 @@ function renderLive(j) {
   const est = d.estimated || [];
   const batWord = soc >= 99 && d.bat_state === "charging" ? "topping up" : soc >= 99 && d.bat_state === "idle" ? "full" : d.bat_state === "charging" ? "charging" : d.bat_state === "discharging" ? "supplying the home" : "idle";
   setRow("r-battery", d.bat_w, `${fmt(d.bat_v, 1)} V, ${batWord}${est.includes("bat_w") && Math.abs(d.bat_w) > 0 ? ", estimated" : ""}`, d.bat_state === "idle", est.includes("bat_w"));
-  const onGrid = d.grid_v > 100;
-  setRow("r-grid", d.grid_w, onGrid ? `${fmt(d.grid_v, 1)} V, ${fmt(d.grid_hz, 1)} Hz, estimated` : "Disconnected", !onGrid, est.includes("grid_w"));
+  const onGrid = !!d.grid_in_use, gridAvail = d.grid_available ?? d.grid_v > 100;
+  const gridSub = onGrid ? `${fmt(d.grid_v, 1)} V, carrying the home, estimated`
+    : d.grid_w > 0 ? `${fmt(d.grid_v, 1)} V, charging the battery, estimated`
+    : gridAvail ? `Available at ${fmt(d.grid_v, 1)} V, not in use` : "Disconnected";
+  setRow("r-grid", d.grid_w, gridSub, d.grid_w <= 0, est.includes("grid_w"));
 
   const solarShare = d.load_w > 0 ? Math.min(100, Math.floor(Math.max(0, d.pv_w) / d.load_w * 100)) : 0;
   const full = soc >= 99 && d.bat_state === "idle";
@@ -343,11 +346,11 @@ function renderLive(j) {
 
   // facts
   const facts = [
-    ["Mode", d.mode], ["Output", `${fmt(d.out_v, 1)} V · ${fmt(d.out_hz, 1)} Hz`],
-    ["Grid input", onGrid ? `${fmt(d.grid_v, 1)} V · ${fmt(d.grid_hz, 1)} Hz` : "Off"],
+    ["Mode", `${d.mode}${d.mode_uncertain ? " (new code, please report)" : ""}`], ["Output", `${fmt(d.out_v, 1)} V · ${fmt(d.out_hz, 1)} Hz`],
+    ["Grid input", gridAvail ? `${fmt(d.grid_v, 1)} V · ${fmt(d.grid_hz, 1)} Hz${onGrid ? "" : ", standby"}` : "Off"],
     ["Grid charging", `${fmt(d.grid_chg_a)} A`], ["Inverter temp", `${fmt(d.inv_temp)} °C`],
     ["Charger temp", `${fmt(d.ctl_temp)} °C`], ["Battery modules", fmt(d.batteries)],
-    ["Running time", d.runtime_h ? `${fmt(d.runtime_h, 1)} h` : "–"], ["Status code", fmt(d.status_code)],
+    ["Running time", d.runtime_h ? `${fmt(d.runtime_h, 1)} h` : "–"], ["Status code", `${fmt(d.status_code)}${d.mode_code != null ? `, mode ${d.mode_code}` : ""}`],
     ["Firmware", d.inv_fw ? `inverter ${d.inv_fw}, charger ${d.ctl_fw}` : "–"],
   ];
   $("facts").innerHTML = facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v ?? "–"}</dd></div>`).join("");
