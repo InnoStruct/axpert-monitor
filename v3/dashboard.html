@@ -305,9 +305,12 @@ function renderLive(j) {
     const t = hm(((soc - RESERVE) / 100 * BAT_KWH) / kw);
     $("runWhat").textContent = t ? `Lasts about ${t}` : "At reserve level";
     $("runWhy").textContent = `at the current draw of ${fmt(d.bat_w * -1)} W, down to the ${RESERVE}% reserve`;
+  } else if (soc >= 99 && d.bat_state === "charging") {
+    $("runWhat").textContent = "Full, topping up";
+    $("runWhy").textContent = `${fmt(d.bat_v, 1)} V, charging at about ${fmt(d.bat_w)} W`;
   } else if (soc >= 99) {
     $("runWhat").textContent = "Full";
-    $("runWhy").textContent = d.grid_v > 100 ? `${fmt(d.bat_v, 1)} V, on grid power` : `${fmt(d.bat_v, 1)} V, solar is carrying the home`;
+    $("runWhy").textContent = `${fmt(d.bat_v, 1)} V, solar is carrying the home`;
   } else if (d.bat_state === "charging") {
     const t = hm(((100 - soc) / 100 * BAT_KWH) / kw);
     $("runWhat").textContent = t ? `Full in about ${t}` : "Charging";
@@ -321,7 +324,7 @@ function renderLive(j) {
   setRow("r-solar", d.pv_w, d.pv_w > 0 ? `${fmt(d.pv_v)} V × ${fmt(d.pv_a)} A` : (d.pv_v > 5 ? `${fmt(d.pv_v)} V, not producing` : "Not producing"), d.pv_w <= 0);
   setRow("r-home", d.load_w, d.load_pct != null ? `${fmt(d.load_pct)}% of ${fmt(j.rated_w / 1000)} kW${d.cloud_fields && d.load_w != null && snap.source !== "direct" ? "" : ""}` : "–", false);
   const est = d.estimated || [];
-  const batWord = soc >= 99 && d.bat_state !== "discharging" ? "full" : d.bat_state === "charging" ? "charging" : d.bat_state === "discharging" ? "supplying the home" : "idle";
+  const batWord = soc >= 99 && d.bat_state === "charging" ? "topping up" : soc >= 99 && d.bat_state === "idle" ? "full" : d.bat_state === "charging" ? "charging" : d.bat_state === "discharging" ? "supplying the home" : "idle";
   setRow("r-battery", d.bat_w, `${fmt(d.bat_v, 1)} V, ${batWord}${est.includes("bat_w") && Math.abs(d.bat_w) > 0 ? ", estimated" : ""}`, d.bat_state === "idle", est.includes("bat_w"));
   const onGrid = d.grid_v > 100;
   setRow("r-grid", d.grid_w, onGrid ? `${fmt(d.grid_v, 1)} V, ${fmt(d.grid_hz, 1)} Hz, estimated` : "Disconnected", !onGrid, est.includes("grid_w"));
@@ -329,7 +332,7 @@ function renderLive(j) {
   const solarShare = d.load_w > 0 ? Math.min(100, Math.floor(Math.max(0, d.pv_w) / d.load_w * 100)) : 0;
   const full = soc >= 99 && d.bat_state === "idle";
   $("balance").textContent = onGrid
-    ? (soc >= 99 ? "Running on grid power; the battery is full, so solar helps carry the home." : "Running on grid power; solar charges the battery.")
+    ? `Line mode: the grid carries the home and solar charges the battery${d.grid_chg_a > 0 ? `, with ${fmt(d.grid_chg_a)} A from the grid charger` : ""}.`
     : full && d.pv_w > 0
       ? "The battery is full, so the charger only produces what the home uses."
       : d.bat_state === "idle" && d.pv_w > 0

@@ -111,13 +111,12 @@ def derive(d, rated_w=10000):
     on_grid = (d.get("grid_v") or 0) > 100
     soc = d.get("bat_soc") or 0
     full = soc >= 99
-    # The block has no battery current, so on grid these are estimates:
-    #   battery not full -> PV (+ grid charger) goes into the battery, grid carries the home
-    #   battery full     -> PV can't go into the battery, so it helps carry the home
+    # The block has no battery current, so these are estimates.
+    # Line mode: the grid carries the home (bypass) and PV (+ grid charger) charges the battery.
+    # The inverter's SOC reads 100 % well before charging stops, so "full" does not stop charging.
     if on_grid:
-        pv_to_bat = 0 if full else pv_w
-        bat_w = pv_to_bat + grid_chg_w
-        grid_w = max(0, load_w + grid_chg_w - (pv_w - pv_to_bat))
+        bat_w = pv_w + grid_chg_w
+        grid_w = load_w + grid_chg_w
         d["estimated"] = ["bat_w", "grid_w"]
     else:
         bat_w = pv_w - load_w
