@@ -219,14 +219,14 @@ footer { margin-top: 34px; color: var(--ink-3); font-size: 13px; }
     <div>
       <section class="sec" aria-labelledby="h-day">
         <div class="chart-head">
-          <h2 id="h-day" style="margin:0">Solar and home use</h2>
+          <h2 id="h-day" style="margin:0">Solar, home and grid</h2>
           <div class="daynav">
             <button id="prev" aria-label="Previous day">‹</button>
             <span class="d" id="dayLabel">Today</span>
             <button id="next" aria-label="Next day" disabled>›</button>
           </div>
         </div>
-        <div class="legend"><span style="--c:var(--solar)">Solar</span><span style="--c:var(--home)">Home</span></div>
+        <div class="legend"><span style="--c:var(--solar)">Solar</span><span style="--c:var(--home)">Home</span><span style="--c:var(--grid)">Grid</span></div>
         <div class="chart" id="chPower"></div>
       </section>
 
@@ -449,9 +449,11 @@ function drawDay() {
   const col = k => css.getPropertyValue(k).trim();
   const pv = s.filter(p => p.pv_w != null).map(p => ({ t: p.t, v: p.pv_w }));
   const ld = s.filter(p => p.load_w != null).map(p => ({ t: p.t, v: p.load_w }));
-  const peak = Math.max(1000, ...pv.map(p => p.v), ...ld.map(p => p.v));
+  const gr = s.filter(p => p.grid_w != null).map(p => ({ t: p.t, v: p.grid_w }));
+  const peak = Math.max(1000, ...pv.map(p => p.v), ...ld.map(p => p.v), ...gr.map(p => p.v));
   lineChart($("chPower"), { t0, t1, unit: " W", yMax: Math.ceil(peak / 1000) * 1000, area: ["pv"],
-    series: [{ key: "pv", label: "Solar", color: col("--solar"), pts: pv }, { key: "load", label: "Home", color: col("--home"), pts: ld }] });
+    series: [{ key: "pv", label: "Solar", color: col("--solar"), pts: pv }, { key: "load", label: "Home", color: col("--home"), pts: ld },
+             { key: "grid", label: "Grid", color: col("--grid"), pts: gr }] });
   lineChart($("chSoc"), { t0, t1, unit: "%", yMax: 100, height: 150,
     series: [{ key: "soc", label: "Battery", color: col("--battery"), pts: s.filter(p => p.bat_soc != null).map(p => ({ t: p.t, v: p.bat_soc })) }] });
   const e = dayData && dayData.energy;
