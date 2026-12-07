@@ -100,7 +100,8 @@ def decode_hb(p, rated_w=10000):
         "inv_fw": f"{p[14]}.{p[15]}",
         "ctl_fw": f"{p[37]}.{p[38]}",
         "pv_v": _u16(p, 39),          # whole volts
-        "pv_a": p[41],
+        # whole amps in byte 41, tenths in byte 71 (7 Dec 2026: 7/1, 6/7, 7/2 ... never above 9)
+        "pv_a": p[41] + (p[71] / 10 if len(p) > 71 and p[71] < 10 else 0),
         "ctl_temp": p[42],
         "raw": p.hex(),
     }
