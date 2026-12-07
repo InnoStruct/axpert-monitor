@@ -79,6 +79,8 @@ class Hub:
         self.last_store = {}
         self.history_status = {}
         self.learn_tried = {}
+        self.raw_path = os.path.join(os.path.dirname(os.path.join(HERE, cfg["db"])), "raw_packets.csv")
+        self.raw_last = 0
         eybond.load_learned_modes(os.path.join(os.path.dirname(os.path.join(HERE, cfg["db"])), "learned_modes.json"))
         eybond.BYPASS_DEFAULT_W = cfg.get("bypass_default_load_w", 400)
         self.sources = {"direct": {"ok": None, "last": 0, "error": None},
@@ -108,8 +110,32 @@ class Hub:
                 log.info("learned mode code %s = %s (from %s)", code, text, c.name)
             return
 
+    def log_raw(self, d, now):
+        """Interim research log: raw VPHB packets while the grid carries the home (every poll),
+        plus one per minute in Inverter mode as a baseline. Looking for a hidden load field."""
+        if not self.cfg.get("raw_log", True) or not d.get("raw"):
+            return
+        bypass = bool(d.get("grid_in_use")) or bool(d.get("mode_uncertain"))
+        if not bypass and now - self.raw_last < 60:
+            return
+        self.raw_last = now
+        try:
+            if os.path.exists(self.raw_path) and os.path.getsize(self.raw_path) > 20_000_000:
+                os.replace(self.raw_path, self.raw_path + ".old")
+            new = not os.path.exists(self.raw_path)
+            with open(self.raw_path, "a", encoding="utf-8") as f:
+                if new:
+                    f.write("time,mode_code,mode,load_pct,grid_v,out_v,bat_v,pv_w,grid_chg_pct,raw\n")
+                f.write(f"{datetime.fromtimestamp(now):%Y-%m-%d %H:%M:%S},{d.get('mode_code')},{d.get('mode')},"
+                        f"{d.get('load_pct')},{d.get('grid_v')},{d.get('out_v')},{d.get('bat_v')},{d.get('pv_w')},"
+                        f"{d.get('grid_chg_pct')},{d['raw']}\n")
+        except OSError as e:
+            log.warning("raw log failed: %s", e)
+
     def ingest(self, d, source):
         now = time.time()
+        if source == "direct":
+            self.log_raw(d, now)
         code = d.get("mode_code")
         if source == "direct" and d.get("mode_uncertain") and code is not None and self.clouds \
                 and now - self.learn_tried.get(code, 0) > 600:
