@@ -86,6 +86,7 @@ class Hub:
         self.sources = {"direct": {"ok": None, "last": 0, "error": None},
                         "smartess": {"ok": None, "last": 0, "error": None},
                         "dess": {"ok": None, "last": 0, "error": None}}
+        cfg.setdefault("cloud_frame_log", os.path.join(os.path.dirname(os.path.join(HERE, cfg["db"])), "cloud_frames.log"))
         self.link = LoggerLink(cfg, lambda d: self.ingest(d, "direct"))
         self.clouds = []
         for name in ("smartess", "dess"):

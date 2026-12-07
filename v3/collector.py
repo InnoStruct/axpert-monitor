@@ -42,6 +42,8 @@ class LoggerLink:
         self._pending = {}                  # tid -> [event, payload]
         self._cloud_busy_until = 0
         self._tid = 0
+        self.cloud_log = cfg.get("cloud_frame_log")   # path; set by the service
+        self._watch = {}                              # tid -> time, cloud requests we log the answer to
 
     # -- public ---------------------------------------------------------------
     def start(self):
@@ -85,6 +87,28 @@ class LoggerLink:
     def release(self):
         """Point the logger back at the cloud (used on shutdown)."""
         return self._redirect(*self.cloud)
+
+    def _log_frame(self, direction, fr):
+        """Research log: every cloud<->logger exchange except the routine heartbeat / INV-HB poll."""
+        if not self.cloud_log:
+            return
+        tid, dc, da, fc, pl = eybond.parse(fr)
+        routine = fc == eybond.FC_HEARTBEAT or (fc == eybond.FC_FORWARD and pl.startswith(b"CMSG\x06INV-HB"))
+        if direction == "CLOUD->LOGGER":
+            if routine:
+                return
+            self._watch[tid] = time.time()
+        elif tid not in self._watch:
+            return
+        txt = "".join(chr(c) if 32 <= c < 127 else "." for c in pl)
+        try:
+            with open(self.cloud_log, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {direction} tid={tid:04X} dc={dc:04X} da={da:02X} "
+                        f"fc={fc:02X} len={len(pl)} | {pl.hex(' ')} | {txt}\n")
+        except OSError:
+            pass
+        if direction == "LOGGER->CLOUD":
+            self._watch.pop(tid, None)
 
     def _next_tid(self):
         self._tid = (self._tid + 1) % 0x0FFF
@@ -168,10 +192,12 @@ class LoggerLink:
                                 slot[1] = fr
                                 slot[0].set()
                             elif cloud:
+                                self._log_frame("LOGGER->CLOUD", fr)
                                 cloud.sendall(fr)
                     else:
                         for fr in r_cloud.feed(data):
                             self.stats["cloud_frames"] += 1
+                            self._log_frame("CLOUD->LOGGER", fr)
                             self._cloud_busy_until = time.time() + 4  # let the cloud's request finish
                             send_logger(fr)
         finally:
