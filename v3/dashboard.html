@@ -327,7 +327,7 @@ function renderLive(j) {
   // ledger
   setRow("r-solar", d.pv_w, d.pv_w > 0 ? `${fmt(d.pv_v)} V × ${fmt(d.pv_a)} A` : (d.pv_v > 5 ? `${fmt(d.pv_v)} V, not producing` : "Not producing"), d.pv_w <= 0);
   const loadEst = (d.estimated || []).includes("load_w");
-  setRow("r-home", d.load_w, loadEst ? "Fed by the grid in bypass, last known load" : d.load_pct != null ? `${fmt(d.load_pct)}% of ${fmt(j.rated_w / 1000)} kW` : "–", false, loadEst);
+  setRow("r-home", d.load_w, loadEst ? "Fed by the grid; typical load of the last hour" : d.load_pct != null ? `${fmt(d.load_pct)}% of ${fmt(j.rated_w / 1000)} kW` : "–", false, loadEst);
   const est = d.estimated || [];
   const batWord = soc >= 99 && d.bat_state === "charging" ? "topping up" : soc >= 99 && d.bat_state === "idle" ? "full" : d.bat_state === "charging" ? "charging" : d.bat_state === "discharging" ? "supplying the home" : "idle";
   setRow("r-battery", d.bat_w, `${fmt(d.bat_v, 1)} V, ${batWord}${est.includes("bat_w") && Math.abs(d.bat_w) > 0 ? ", estimated" : ""}`, d.bat_state === "idle", est.includes("bat_w"));

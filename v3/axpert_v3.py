@@ -78,6 +78,9 @@ class Hub:
         self.snapshot = None
         self.last_store = {}
         self.history_status = {}
+        self.learn_tried = {}
+        eybond.load_learned_modes(os.path.join(os.path.dirname(os.path.join(HERE, cfg["db"])), "learned_modes.json"))
+        eybond.BYPASS_DEFAULT_W = cfg.get("bypass_default_load_w", 400)
         self.sources = {"direct": {"ok": None, "last": 0, "error": None},
                         "smartess": {"ok": None, "last": 0, "error": None},
                         "dess": {"ok": None, "last": 0, "error": None}}
@@ -93,8 +96,25 @@ class Hub:
             else:
                 self.sources[name]["error"] = "disabled or no credentials"
 
+    def learn_mode(self, code):
+        """Ask the cloud what it calls an unseen mode code and remember it."""
+        for c in self.clouds:
+            try:
+                text = c.last_data().get("mode_text")
+            except Exception as e:
+                log.warning("mode learn via %s failed: %s", c.name, e)
+                continue
+            if text and eybond.learn_mode(code, text):
+                log.info("learned mode code %s = %s (from %s)", code, text, c.name)
+            return
+
     def ingest(self, d, source):
         now = time.time()
+        code = d.get("mode_code")
+        if source == "direct" and d.get("mode_uncertain") and code is not None and self.clouds \
+                and now - self.learn_tried.get(code, 0) > 600:
+            self.learn_tried[code] = now
+            threading.Thread(target=self.learn_mode, args=(code,), daemon=True).start()
         d["ts"] = now
         with self.lock:
             self.snapshot = {"source": source, "data": d, "ts": now}

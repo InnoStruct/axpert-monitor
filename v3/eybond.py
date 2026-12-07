@@ -12,7 +12,12 @@ The cloud does NOT forward inverter commands. It asks the logger to run a
 built-in script:  fcode 4, payload b"CMSG" + len + b"INV-HB" + b"\\r".
 The logger replies with an 84-byte binary block starting with b"VPHB".
 """
+import json
+import os
+import statistics
 import struct
+import time
+from collections import deque
 from datetime import datetime, timezone
 
 FC_HEARTBEAT = 0x01
@@ -110,7 +115,46 @@ MODE_CODES = {6: "Inverter mode"}   # 5-6 Dec 2026: battery/solar carrying the l
 # Real-world AC charge limit at "100 %" (v2: ~3300 W / 222 V measured on the grid breaker).
 MAX_AC_CHARGE_A = 15
 
-_last_load = 0  # last non-zero load; the inverter reports Load 0 % while in bypass
+# In bypass (grid carrying the home) the inverter reports Load 0 %, so the load is unknown.
+# Estimate it from the loads actually measured in the last hour (median, so one short spike
+# such as a kettle just before the switch-over doesn't stick for the whole night).
+_recent_loads = deque(maxlen=2000)   # (ts, watts) of measured, non-zero loads
+BYPASS_DEFAULT_W = 400               # used when nothing was measured in the last hour
+LEARNED_FILE = None                  # set by the service: where learned mode codes are kept
+
+
+def load_learned_modes(path):
+    global LEARNED_FILE
+    LEARNED_FILE = path
+    try:
+        with open(path, encoding="utf-8") as f:
+            for k, v in json.load(f).items():
+                MODE_CODES.setdefault(int(k), v)
+    except (OSError, ValueError):
+        pass
+
+
+def learn_mode(code, text):
+    """Remember what the cloud calls an unseen mode code (e.g. 4 -> 'Mains mode')."""
+    if code is None or not text or code in MODE_CODES:
+        return False
+    MODE_CODES[int(code)] = str(text)
+    if LEARNED_FILE:
+        learned = {}
+        try:
+            with open(LEARNED_FILE, encoding="utf-8") as f:
+                learned = json.load(f)
+        except (OSError, ValueError):
+            pass
+        learned[str(int(code))] = str(text)
+        with open(LEARNED_FILE, "w", encoding="utf-8") as f:
+            json.dump(learned, f, indent=1)
+    return True
+
+
+def bypass_load(ts):
+    vals = [w for t, w in _recent_loads if ts - 3600 <= t <= ts]
+    return round(statistics.median(vals)) if vals else BYPASS_DEFAULT_W
 
 
 def mode_info(d):
@@ -136,10 +180,10 @@ def derive(d, rated_w=10000):
     Charge W = inverter charging % x MAX_AC_CHARGE_A x grid volts
     Grid W   = no grid voltage (load-shedding) -> 0
                Line/Mains mode                 -> load + charge
-               bypass (Load 0 %, grid present) -> last known load + charge
+               bypass (Load 0 %, grid present) -> median measured load of the last hour + charge
                Inverter mode                   -> charge only
     """
-    global _last_load
+    ts = d.get("ts") or time.time()
     pv_w = round((d.get("pv_v") or 0) * (d.get("pv_a") or 0))
     load_w = round((d.get("load_pct") or 0) * rated_w / 100) if d.get("load_w") is None else d["load_w"]
     grid_v = d.get("grid_v") or 0
@@ -154,10 +198,13 @@ def derive(d, rated_w=10000):
     if not grid_available:
         grid_w = 0
     elif in_use:
+        if load_w == 0:                    # Line/Mains with Load 0 %: load not visible
+            load_w = bypass_load(ts)
+            estimated.append("load_w")
         grid_w = load_w + charge_w
         bypass = True
     elif load_w == 0 and in_use is not False and (out_v < 100 or "standby" in mode.lower() or in_use is None):
-        load_w = _last_load                # inverter can't see the load in bypass
+        load_w = bypass_load(ts)           # inverter can't see the load in bypass
         grid_w = load_w + charge_w
         bypass = True
         estimated.append("load_w")
@@ -165,8 +212,8 @@ def derive(d, rated_w=10000):
         grid_w = charge_w
     if grid_w:
         estimated.append("grid_w")
-    if d.get("load_w") is None and (d.get("load_pct") or 0) > 0:
-        _last_load = load_w
+    if d.get("load_w") is None and (d.get("load_pct") or 0) > 0 and "load_w" not in estimated:
+        _recent_loads.append((ts, load_w))
     soc = d.get("bat_soc") or 0
     full = soc >= 99
     if bypass:                             # grid carries the home; PV and charger feed the battery
