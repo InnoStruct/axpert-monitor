@@ -15,6 +15,7 @@ import os
 import signal
 import sys
 import threading
+from collections import deque
 import time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -79,6 +80,7 @@ class Hub:
         self.last_store = {}
         self.history_status = {}
         self.learn_tried = {}
+        self.code_seen = deque(maxlen=20000)   # (ts, mode_code) from the logger, for mode learning
         self.raw_path = os.path.join(os.path.dirname(os.path.join(HERE, cfg["db"])), "raw_packets.csv")
         self.raw_last = 0
         eybond.load_learned_modes(os.path.join(os.path.dirname(os.path.join(HERE, cfg["db"])), "learned_modes.json"))
@@ -100,15 +102,39 @@ class Hub:
                 self.sources[name]["error"] = "disabled or no credentials"
 
     def learn_mode(self, code):
-        """Ask the cloud what it calls an unseen mode code and remember it."""
+        """Learn what the cloud calls a new mode code. Only cloud readings whose own timestamp
+        falls in a stretch where the logger reported this code count, and at least two of
+        them must agree; the latest-data snapshot is never used (it can be minutes old)."""
+        seen = [t for t, c in list(self.code_seen) if c == code]
+        if not seen:
+            return
+        def code_at(ts):
+            best = None
+            for t, c in list(self.code_seen):
+                if t <= ts:
+                    best = (t, c)
+                else:
+                    break
+            return best[1] if best and ts - best[0] < 120 else None
         for c in self.clouds:
             try:
-                text = c.last_data().get("mode_text")
+                rows = c.day_rows(datetime.now().strftime("%Y-%m-%d"))
             except Exception as e:
                 log.warning("mode learn via %s failed: %s", c.name, e)
                 continue
-            if text and eybond.learn_mode(code, text):
-                log.info("learned mode code %s = %s (from %s)", code, text, c.name)
+            texts = [r["mode_text"] for r in rows
+                     if r.get("mode_text") and r["ts"] >= seen[0] + 30 and code_at(r["ts"]) == code]
+            if len(texts) < 2:
+                log.info("mode %s: not enough matching cloud readings yet (%d)", code, len(texts))
+                return
+            text = max(set(texts), key=texts.count)
+            if texts.count(text) < 2 or texts.count(text) < 0.8 * len(texts):
+                log.info("mode %s: cloud readings disagree %s", code, texts)
+                return
+            if eybond.learn_mode(code, text):
+                log.info("learned mode code %s = %s (from %s, %d readings)", code, text, c.name, len(texts))
+            else:
+                log.warning("mode %s: cloud says %r, refused (text already used by another code)", code, text)
             return
 
     def log_raw(self, d, now):
@@ -138,8 +164,10 @@ class Hub:
         if source == "direct":
             self.log_raw(d, now)
         code = d.get("mode_code")
+        if source == "direct" and code is not None:
+            self.code_seen.append((now, code))
         if source == "direct" and d.get("mode_uncertain") and code is not None and self.clouds \
-                and now - self.learn_tried.get(code, 0) > 600:
+                and now - self.learn_tried.get(code, 0) > 300:
             self.learn_tried[code] = now
             threading.Thread(target=self.learn_mode, args=(code,), daemon=True).start()
         d["ts"] = now

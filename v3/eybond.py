@@ -129,7 +129,10 @@ def load_learned_modes(path):
     try:
         with open(path, encoding="utf-8") as f:
             for k, v in json.load(f).items():
-                MODE_CODES.setdefault(int(k), v)
+                k = int(k)
+                if k in MODE_CODES or v in MODE_CODES.values():
+                    continue   # never let a learned entry shadow or duplicate a known one
+                MODE_CODES[k] = v
     except (OSError, ValueError):
         pass
 
@@ -138,6 +141,8 @@ def learn_mode(code, text):
     """Remember what the cloud calls an unseen mode code (e.g. 4 -> 'Mains mode')."""
     if code is None or not text or code in MODE_CODES:
         return False
+    if str(text) in MODE_CODES.values():
+        return False   # one text, one code: a duplicate means the cloud reading was stale
     MODE_CODES[int(code)] = str(text)
     if LEARNED_FILE:
         learned = {}
