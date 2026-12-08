@@ -97,15 +97,35 @@ def decode_hb(p, rated_w=10000):
         "runtime_h": _u16(p, 33) + p[32] / 10,
         "mode_code": p[35],
         "batteries": p[36],
-        "inv_fw": f"{p[14]}.{p[15]}",
+        "inv_fw": f"{p[14]}.{p[15]:02d}",   # LCD U0 shows 1.06
         "ctl_fw": f"{p[37]}.{p[38]}",
         "pv_v": _u16(p, 39),          # whole volts
         # whole amps in byte 41, tenths in byte 71 (7 Dec 2026: 7/1, 6/7, 7/2 ... never above 9)
         "pv_a": p[41] + (p[71] / 10 if len(p) > 71 and p[71] < 10 else 0),
         "ctl_temp": p[42],
         "raw": p.hex(),
+        "settings": decode_settings(p),
     }
     return derive(d, rated_w)
+
+
+def decode_settings(p):
+    """Inverter settings carried in every VPHB block (read-only).
+    Mapped 7 Dec 2026 against the LCD setup menu; battery voltages are per 12 V block."""
+    def v(i):
+        return p[i] / 10 if len(p) > i else None
+    return {
+        "ac_charge_pct": p[54],      # menu 04 ACP
+        "solar_charge_pct": p[55],   # menu 05 SCP
+        "bulk_v": v(56),             # menu 06 CU
+        "float_v": v(57),            # menu 07 FLU
+        "cutoff_v": v(58),           # menu 08 CoU
+        "to_grid_v": v(59),          # menu 09 dtA: back to grid below this
+        "to_battery_v": v(60),       # menu 10 Atd: back to battery above this
+        "out_v": p[61],              # menu 11 oU
+        "out_hz": p[81],             # menu 13 oF
+        "blocks": p[36],
+    }
 
 
 # Inverter's own operating mode (byte 35). Only codes seen next to SmartESS's

@@ -152,6 +152,33 @@ button { font: inherit; color: inherit; }
 .source .t { color: var(--ink-2); font-size: 14px; }
 .source .rank { color: var(--ink-3); font-size: 13px; }
 
+/* settings sheet */
+.top-actions { display: flex; align-items: center; gap: 8px; }
+.gear {
+  width: 36px; height: 34px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-raised);
+  color: var(--ink-2); cursor: pointer; display: inline-grid; place-items: center; padding: 0;
+}
+.gear svg { width: 18px; height: 18px; }
+.gear[hidden] { display: none; }
+dialog.sheet {
+  border: 1px solid var(--line); border-radius: 16px; background: var(--bg-raised); color: var(--ink);
+  padding: 0; width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 48px);
+  box-shadow: 0 24px 60px rgba(0,0,0,.4);
+}
+dialog.sheet::backdrop { background: rgba(8, 12, 18, .55); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px 10px; }
+.sheet-head h2 { margin: 0; font: 600 19px/1.2 var(--text); }
+.sheet-head button { background: none; border: 0; color: var(--ink-2); font-size: 24px; line-height: 1; cursor: pointer; width: 36px; height: 36px; border-radius: 8px; }
+.sheet-body { padding: 0 18px 18px; overflow: auto; }
+.sheet-note { color: var(--ink-3); font-size: 13px; margin: 0 0 8px; }
+.sheet h3 { font: 600 15px/1.2 var(--text); color: var(--ink-2); margin: 18px 0 4px; }
+.sheet .facts { grid-template-columns: 1fr; }
+.sheet .facts dt small { display: block; color: var(--ink-3); font-size: 12px; }
+.sheet .facts dd small { display: block; color: var(--ink-3); font: 400 12px var(--text); }
+@media (max-width: 560px) {
+  dialog.sheet { margin: auto auto 0; width: 100vw; max-width: 100vw; border-radius: 16px 16px 0 0; max-height: 85vh; }
+}
+
 footer { margin-top: 34px; color: var(--ink-3); font-size: 13px; }
 
 @media (min-width: 900px) {
@@ -167,7 +194,10 @@ footer { margin-top: 34px; color: var(--ink-3); font-size: 13px; }
 <div class="wrap">
   <header class="top">
     <h1><b>Axpert VM IV</b> home solar</h1>
-    <button class="src" id="src" data-s="offline" aria-live="polite" title="Show data sources"><i></i><span id="srcText">Connecting…</span></button>
+    <div class="top-actions">
+      <button class="src" id="src" data-s="offline" aria-live="polite" title="Show data sources"><i></i><span id="srcText">Connecting…</span></button>
+      <button class="gear" id="gear" hidden aria-label="Inverter settings" title="Inverter settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    </div>
   </header>
 
   <div class="layout">
@@ -247,6 +277,14 @@ footer { margin-top: 34px; color: var(--ink-3); font-size: 13px; }
     </div>
   </div>
 
+  <dialog class="sheet" id="setDlg" aria-labelledby="setTitle">
+    <div class="sheet-head"><h2 id="setTitle">Inverter settings</h2><button id="setClose" aria-label="Close">×</button></div>
+    <div class="sheet-body">
+      <p class="sheet-note" id="setNote">Read-only. Change these on the inverter's own menu.</p>
+      <div id="setBody"></div>
+    </div>
+  </dialog>
+
   <footer id="foot">Readings come straight from the WiFi Plug Pro on your network when you are home, and from the SmartESS or DESS cloud when you are not.</footer>
 </div>
 
@@ -290,6 +328,7 @@ function renderLive(j) {
   $("src").dataset.s = src;
   $("srcText").textContent = snap ? `${SRC[src] || src}, ${ago(snap.age_s)}` : "Connecting…";
   renderSources(j);
+  if (j.settings) { SETTINGS = j.settings; $("gear").hidden = false; if ($("setDlg").open) renderSettings(); }
   if (!snap) return;
   const d = snap.data;
   if (j.battery_kwh) BAT_KWH = j.battery_kwh;
@@ -325,7 +364,7 @@ function renderLive(j) {
   }
 
   // ledger
-  setRow("r-solar", d.pv_w, d.pv_w > 0 ? `${fmt(d.pv_v)} V × ${fmt(d.pv_a)} A` : (d.pv_v > 5 ? `${fmt(d.pv_v)} V, not producing` : "Not producing"), d.pv_w <= 0);
+  setRow("r-solar", d.pv_w, d.pv_w > 0 ? `${fmt(d.pv_v)} V × ${fmt(d.pv_a, 1)} A` : (d.pv_v > 5 ? `${fmt(d.pv_v)} V, not producing` : "Not producing"), d.pv_w <= 0);
   const loadEst = (d.estimated || []).includes("load_w");
   setRow("r-home", d.load_w, loadEst ? "Fed by the grid; typical load of the last hour" : d.load_pct != null ? `${fmt(d.load_pct)}% of ${fmt(j.rated_w / 1000)} kW` : "–", false, loadEst);
   const est = d.estimated || [];
@@ -359,6 +398,33 @@ function renderLive(j) {
     ["Firmware", d.inv_fw ? `inverter ${d.inv_fw}, charger ${d.ctl_fw}` : "–"],
   ];
   $("facts").innerHTML = facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v ?? "–"}</dd></div>`).join("");
+}
+
+let SETTINGS = null;
+function renderSettings() {
+  const st = SETTINGS; if (!st) return;
+  const n = st.blocks || 4;
+  const bv = (v, menu, label, hint) => [label, hint, menu, v == null ? "–" : `${fmt(v * n, 1)} V`, v == null ? "" : `${fmt(v, 1)} V per 12 V block`];
+  const groups = [
+    ["Battery", [
+      bv(st.bulk_v, "06", "Bulk charge", "charges up to this"),
+      bv(st.float_v, "07", "Float charge", "holds a full battery here"),
+      bv(st.to_battery_v, "10", "Back to battery", "leaves the grid above this"),
+      bv(st.to_grid_v, "09", "Switch to grid", "uses the grid below this"),
+      bv(st.cutoff_v, "08", "Low cut-off", "stops discharging here"),
+    ]],
+    ["Charging", [
+      ["Grid charge limit", "", "04", `${fmt(st.ac_charge_pct)}%`, ""],
+      ["Solar charge limit", "", "05", `${fmt(st.solar_charge_pct)}%`, ""],
+    ]],
+    ["Output", [
+      ["Voltage", "", "11", `${fmt(st.out_v)} V`, ""],
+      ["Frequency", "", "13", `${fmt(st.out_hz)} Hz`, ""],
+    ]],
+  ];
+  $("setBody").innerHTML = groups.map(([g, rows]) => `<h3>${g}</h3><dl class="facts">` + rows.map(([l, h, m, v, s]) =>
+    `<div><dt>${l}<small>Menu ${m}${h ? `, ${h}` : ""}</small></dt><dd>${v}${s ? `<small>${s}</small>` : ""}</dd></div>`).join("") + "</dl>").join("");
+  $("setNote").textContent = `Read-only, as the inverter reported them ${ago(Date.now() / 1000 - st.ts)}. Change these on the inverter's own menu.`;
 }
 
 function renderSources(j) {
@@ -472,6 +538,9 @@ async function poll() {
 }
 $("prev").onclick = () => { day.setDate(day.getDate() - 1); loadDay(); };
 $("next").onclick = () => { if (!isToday(day)) { day.setDate(day.getDate() + 1); loadDay(); } };
+$("gear").onclick = () => { renderSettings(); $("setDlg").showModal(); };
+$("setClose").onclick = () => $("setDlg").close();
+$("setDlg").addEventListener("click", e => { if (e.target === $("setDlg")) $("setDlg").close(); });
 $("src").onclick = () => $("sourcesSec").scrollIntoView({ behavior: "smooth" });
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(drawDay, 150); });
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", drawDay);

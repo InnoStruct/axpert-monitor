@@ -80,6 +80,7 @@ class Hub:
         self.last_store = {}
         self.history_status = {}
         self.learn_tried = {}
+        self.settings = None
         self.code_seen = deque(maxlen=20000)   # (ts, mode_code) from the logger, for mode learning
         self.raw_path = os.path.join(os.path.dirname(os.path.join(HERE, cfg["db"])), "raw_packets.csv")
         self.raw_last = 0
@@ -171,6 +172,8 @@ class Hub:
             self.learn_tried[code] = now
             threading.Thread(target=self.learn_mode, args=(code,), daemon=True).start()
         d["ts"] = now
+        if d.get("settings"):
+            self.settings = dict(d["settings"], ts=now)
         with self.lock:
             self.snapshot = {"source": source, "data": d, "ts": now}
             self.sources[source].update(ok=True, last=now, error=None)
@@ -241,10 +244,11 @@ class Hub:
             snap = dict(self.snapshot) if self.snapshot else None
         if snap:
             snap["age_s"] = round(time.time() - snap["ts"], 1)
-            snap["data"] = {k: v for k, v in snap["data"].items() if k != "raw"}
+            snap["data"] = {k: v for k, v in snap["data"].items() if k not in ("raw", "settings")}
         return {"snapshot": snap, "sources": self.sources, "link": self.link.status(),
                 "rated_w": self.cfg["rated_w"], "battery_kwh": self.cfg["battery_kwh"],
-                "reserve_pct": self.cfg["battery_reserve_pct"], "history": self.history_status, "server_time": time.time()}
+                "reserve_pct": self.cfg["battery_reserve_pct"], "history": self.history_status,
+                "settings": self.settings, "server_time": time.time()}
 
 
 def make_handler(hub):
