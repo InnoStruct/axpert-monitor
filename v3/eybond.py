@@ -248,6 +248,10 @@ def derive(d, rated_w=10000):
         bat_w = pv_w - load_w + charge_w
         if full and bat_w > 0 and not charge_w:   # full battery: charger throttles PV to the load
             bat_w = 0
+        # Load is reported in whole percent (100 W steps on 10 kW), so a full battery that seems to
+        # give or take less than one step is just rounding: e.g. PV 420 W vs "5 %" = 500 W.
+        if full and not charge_w and abs(bat_w) <= rated_w / 100:
+            bat_w = 0
     d.update(pv_w=pv_w, load_w=load_w, grid_w=grid_w, bat_w=bat_w, charge_w=charge_w, full=full,
              mode=mode, grid_available=grid_available, grid_in_use=bypass, estimated=estimated,
              bat_state="charging" if bat_w > 30 else "discharging" if bat_w < -30 else "idle")
