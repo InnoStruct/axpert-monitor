@@ -81,6 +81,7 @@ class Hub:
         self.history_status = {}
         self.learn_tried = {}
         self.settings = None
+        self.day_cache = {}
         self.code_seen = deque(maxlen=20000)   # (ts, mode_code) from the logger, for mode learning
         self.raw_path = os.path.join(os.path.dirname(os.path.join(HERE, cfg["db"])), "raw_packets.csv")
         self.raw_last = 0
@@ -190,6 +191,7 @@ class Hub:
                 for c in self.clouds:
                     try:
                         d = c.last_data()
+                        self.fill_from_day_rows(c, d)
                         if d.get("bat_v") is None:
                             raise cloud.CloudError(f"{c.name}: no usable fields")
                         eybond.derive(d, self.cfg["rated_w"])
@@ -202,6 +204,29 @@ class Hub:
                 time.sleep(self.cfg["cloud_poll_seconds"])
             else:
                 time.sleep(5)
+
+    def fill_from_day_rows(self, c, d):
+        """SmartESS' latest-data call can lack fields such as load % and input voltage.
+        Fill what is missing from the newest stored reading of today (cached 2 min)."""
+        need = [k for k in ("load_pct", "grid_v", "grid_hz", "pv_a", "grid_chg_pct") if d.get(k) is None]
+        if not need and d.get("mode_text"):
+            return
+        cache = self.day_cache.get(c.name)
+        if not cache or time.time() - cache[0] > 120:
+            try:
+                rows = c.day_rows(datetime.now().strftime("%Y-%m-%d"))
+            except Exception as e:
+                log.warning("%s day rows for fill failed: %s", c.name, e)
+                return
+            cache = (time.time(), max(rows, key=lambda r: r["ts"]) if rows else None)
+            self.day_cache[c.name] = cache
+        row = cache[1]
+        if not row or time.time() - row["ts"] > 900:
+            return
+        for k in need + ["mode_text"]:
+            if d.get(k) is None and row.get(k) is not None:
+                d[k] = row[k]
+        d.setdefault("filled_from", datetime.fromtimestamp(row["ts"]).strftime("%H:%M"))
 
     # -- history ----------------------------------------------------------------
     def backfill_day(self, date):

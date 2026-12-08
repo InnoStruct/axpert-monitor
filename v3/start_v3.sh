@@ -12,7 +12,9 @@ running() { [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; }
 
 case "${1:-start}" in
   stop)
-    if running; then kill -TERM "$(cat "$PID")"; sleep 3; echo "Gestop."; else echo "Loop nie."; fi
+    if running; then kill -TERM "$(cat "$PID")"; sleep 3; echo "Gestop."
+    elif pgrep -f "python.*axpert_v3.py" >/dev/null; then pkill -TERM -f "python.*axpert_v3.py"; sleep 3; echo "Gestop (sonder PID-lêer)."
+    else echo "Loop nie."; fi
     rm -f "$PID"; command -v termux-wake-unlock >/dev/null && termux-wake-unlock ;;
   status)
     if running; then echo "Loop (PID $(cat "$PID"))"; curl -s "http://127.0.0.1:8002/api/live" | python -c "
@@ -23,6 +25,7 @@ print('Bron:', s.get('source'), '| ouderdom:', s.get('age_s'), 's | logger:', l[
   log) tail -f "$LOG" ;;
   start)
     if running; then echo "Loop reeds (PID $(cat "$PID"))."; exit 0; fi
+    if pgrep -f "python.*axpert_v3.py" >/dev/null; then echo "'n Ou v3 loop nog sonder PID-lêer; stop dit eers: bash start_v3.sh stop"; exit 1; fi
     [ -f config.json ] || { echo "Skep eers config.json (kopieer config.example.json)."; exit 1; }
     command -v termux-wake-lock >/dev/null && termux-wake-lock
     nohup python axpert_v3.py >> "$LOG" 2>&1 &
