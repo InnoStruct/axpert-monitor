@@ -82,6 +82,7 @@ class Hub:
         self.learn_tried = {}
         self.settings = None
         self.day_cache = {}
+        self.blank_since = None
         self.code_seen = deque(maxlen=20000)   # (ts, mode_code) from the logger, for mode learning
         self.raw_path = os.path.join(os.path.dirname(os.path.join(HERE, cfg["db"])), "raw_packets.csv")
         self.raw_last = 0
@@ -165,6 +166,16 @@ class Hub:
         now = time.time()
         if source == "direct":
             self.log_raw(d, now)
+            # Right after the logger (re)connects its INV-HB block is only partly filled:
+            # SOC is there but output, PV and load still read 0 until it has polled the inverter.
+            # An inverter that runs always has output voltage, so hold such blocks back;
+            # only if it lasts over a minute is it real (inverter off) and shown.
+            if (d.get("out_v") or 0) < 100:
+                self.blank_since = self.blank_since or now
+                if now - self.blank_since < 60:
+                    return
+            else:
+                self.blank_since = None
         code = d.get("mode_code")
         if source == "direct" and code is not None:
             self.code_seen.append((now, code))
