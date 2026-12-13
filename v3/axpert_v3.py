@@ -199,6 +199,7 @@ class Hub:
     def cloud_loop(self):
         while True:
             if not self.direct_fresh():
+                incomplete = False
                 for c in self.clouds:
                     try:
                         d = c.last_data()
@@ -208,11 +209,13 @@ class Hub:
                         eybond.derive(d, self.cfg["rated_w"])
                         if not self.direct_fresh():
                             self.ingest(d, c.name)
+                        incomplete = d.get("load_pct") is None
                         break
                     except Exception as e:  # network, auth, parse
                         self.sources[c.name].update(ok=False, error=str(e)[:200])
                         log.warning("%s failed: %s", c.name, e)
-                time.sleep(self.cfg["cloud_poll_seconds"])
+                # an incomplete reading (load % missing) is retried sooner
+                time.sleep(20 if incomplete else self.cfg["cloud_poll_seconds"])
             else:
                 time.sleep(5)
 
@@ -222,15 +225,20 @@ class Hub:
         need = [k for k in ("load_pct", "grid_v", "grid_hz", "pv_a", "grid_chg_pct") if d.get(k) is None]
         if not need and d.get("mode_text"):
             return
-        cache = self.day_cache.get(c.name)
+        cache = self.day_cache.get("fill")
         if not cache or time.time() - cache[0] > 120:
-            try:
-                rows = c.day_rows(datetime.now().strftime("%Y-%m-%d"))
-            except Exception as e:
-                log.warning("%s day rows for fill failed: %s", c.name, e)
+            rows = None
+            # SmartESS' day-page call often fails (err=3, timeouts); DESS serves the same logger
+            for src in [c] + [x for x in self.clouds if x is not c]:
+                try:
+                    rows = src.day_rows(datetime.now().strftime("%Y-%m-%d"))
+                    break
+                except Exception as e:
+                    log.warning("%s day rows for fill failed: %s", src.name, e)
+            if rows is None:
                 return
             cache = (time.time(), max(rows, key=lambda r: r["ts"]) if rows else None)
-            self.day_cache[c.name] = cache
+            self.day_cache["fill"] = cache
         row = cache[1]
         if not row or time.time() - row["ts"] > 900:
             return
